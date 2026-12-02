@@ -41,6 +41,7 @@
     <None Remove="MigrationScript\SiteDirectory_20191121_4_0_0_2_Update_Revision_Management.sql" />
     <None Remove="MigrationScript\SiteDirectory_20200612_6_1_0_0_reset_statement_timeout.sql" />
     <None Remove="MigrationScript\SiteDirectory_20210108_6_3_0_0_Model_Updates.sql" />
+    <None Remove="MigrationScript\SiteDirectory_20261202_11_0_0_0_Insert_Data_From_Audit_Keep_Original_Insert_Audit.sql" />
   </ItemGroup>
 
   <ItemGroup>
@@ -69,6 +70,7 @@
     <EmbeddedResource Include="MigrationScript\SiteDirectory_20190117_3_3_0_1_Update_All_Table.sql" />
     <EmbeddedResource Include="MigrationScript\SiteDirectory_20181016_1_0_11_1_UsernameConstraint.sql" />
     <EmbeddedResource Include="MigrationScript\SiteDirectory_20210108_6_3_0_0_Model_Updates.sql" />
+    <EmbeddedResource Include="MigrationScript\SiteDirectory_20261202_11_0_0_0_Insert_Data_From_Audit_Keep_Original_Insert_Audit.sql" />
   </ItemGroup>
 
   <ItemGroup>
