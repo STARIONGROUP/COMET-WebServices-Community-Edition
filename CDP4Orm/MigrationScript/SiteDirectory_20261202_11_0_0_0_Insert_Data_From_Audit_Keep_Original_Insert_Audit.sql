@@ -10,10 +10,10 @@ DECLARE
   audit_offset smallint;
   transaction_instant timestamp without time zone;
   audit_tables CURSOR FOR
-    SELECT *
+    SELECT table_name
     FROM information_schema.tables
     WHERE table_schema = partition_name
-    AND table_name like '%\_Audit';
+    AND right(table_name, 6) = '_Audit';
 BEGIN
     audit_offset = 5;
     transaction_instant = "SiteDirectory".get_transaction_time();
