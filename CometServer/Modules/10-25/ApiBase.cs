@@ -36,6 +36,8 @@ namespace CometServer.Modules
     using System.Threading;
     using System.Threading.Tasks;
 
+    using Autofac;
+
     using Carter;
     using Carter.Response;
 
@@ -65,6 +67,8 @@ namespace CometServer.Modules
     using Microsoft.AspNetCore.Http;
     using Microsoft.Extensions.Logging;
     using Microsoft.Extensions.Logging.Abstractions;
+
+    using Npgsql;
 
     using Services;
     using Services.Authorization;
@@ -121,6 +125,12 @@ namespace CometServer.Modules
         protected IDataSource DataSource { get; set; }
 
         /// <summary>
+        /// Gets the root <see cref="ILifetimeScope"/>. Each POST gets a lifetime scope of its own from it, because a POST
+        /// with a waitTime can continue after its request has ended, when the services of the request have been disposed
+        /// </summary>
+        protected ILifetimeScope LifetimeScope { get; }
+
+        /// <summary>
         /// Provides an array of supported authentication schemes, to be used by routes that requires authentication
         /// </summary>
         internal static string[] AuthenticationSchemes = [BasicAuthenticationDefaults.AuthenticationScheme, JwtBearerDefaults.LocalAuthenticationScheme, JwtBearerDefaults.ExternalAuthenticationScheme];
@@ -150,7 +160,10 @@ namespace CometServer.Modules
         /// <param name="dataSource">
         ///The (injected) <see cref="IDataSource"/> 
         /// </param>
-        protected ApiBase(IAppConfigService appConfigService, ICometHasStartedService cometHasStartedService, ITokenGeneratorService tokenGeneratorService, ILoggerFactory loggerFactory, IBackgroundThingsMessageProducer thingsMessageProducer, ICometTaskService cometTaskService, IDataSource dataSource)
+        /// <param name="lifetimeScope">
+        /// The (injected) root <see cref="ILifetimeScope"/> from which each POST gets a lifetime scope of its own
+        /// </param>
+        protected ApiBase(IAppConfigService appConfigService, ICometHasStartedService cometHasStartedService, ITokenGeneratorService tokenGeneratorService, ILoggerFactory loggerFactory, IBackgroundThingsMessageProducer thingsMessageProducer, ICometTaskService cometTaskService, IDataSource dataSource, ILifetimeScope lifetimeScope)
         {
             this.logger = loggerFactory == null ? NullLogger<ApiBase>.Instance : loggerFactory.CreateLogger<ApiBase>();
             this.CometHasStartedService = cometHasStartedService;
@@ -159,6 +172,7 @@ namespace CometServer.Modules
             this.thingsMessageProducer = thingsMessageProducer;
             this.CometTaskService = cometTaskService;
             this.DataSource = dataSource;
+            this.LifetimeScope = lifetimeScope;
         }
 
         /// <summary>
@@ -1240,6 +1254,390 @@ namespace CometServer.Modules
             await workTask;
 
             return true;
+        }
+
+        /// <summary>
+        /// The name of the user of a <see cref="PostLifetimeScope"/> that processes the POST, also after the request
+        /// has ended
+        /// </summary>
+        private const string WorkOfThePost = "the work of the POST";
+
+        /// <summary>
+        /// The name of the user of a <see cref="PostLifetimeScope"/> that writes the response of the request
+        /// </summary>
+        private const string WritingOfTheResponse = "the writing of the response";
+
+        /// <summary>
+        /// Handles a POST request with services of a lifetime scope of its own, not with those of the request: a POST
+        /// with a waitTime can continue after the request has ended, and the services of the request are disposed when
+        /// it ends. The scope is disposed when <paramref name="handlePost"/> has finished, unless it has handed the scope
+        /// over to <see cref="ProcessPostWithWaitTimeAsync"/>
+        /// </summary>
+        /// <param name="httpResponse">
+        /// The <see cref="HttpResponse"/> of the request
+        /// </param>
+        /// <param name="handlePost">
+        /// Handles the POST with the services that it resolves from the <see cref="PostLifetimeScope"/> it is given
+        /// </param>
+        /// <returns>
+        /// an awaitable <see cref="Task"/>
+        /// </returns>
+        protected async Task HandlePostAsync(HttpResponse httpResponse, Func<PostLifetimeScope, Task> handlePost)
+        {
+            if (!await this.IsServerReadyAsync(httpResponse))
+            {
+                return;
+            }
+
+            var postLifetimeScope = new PostLifetimeScope(this.LifetimeScope.BeginLifetimeScope());
+
+            try
+            {
+                await handlePost(postLifetimeScope);
+            }
+            finally
+            {
+                await postLifetimeScope.DisposeUnlessHandedOverAsync();
+            }
+        }
+
+        /// <summary>
+        /// Processes a POST request that has a wait time, with the services of the <paramref name="postLifetimeScope"/>
+        /// that the request handler resolved and passes down in <paramref name="processPost"/>. When the work completes
+        /// within the wait time its <see cref="PostResult"/> is written to the <paramref name="httpResponse"/>, otherwise
+        /// the <see cref="CometTask"/> is, and the work continues and reports its outcome only through the
+        /// <see cref="CometTask"/>
+        /// </summary>
+        /// <param name="postLifetimeScope">
+        /// The <see cref="PostLifetimeScope"/> from which the services in <paramref name="processPost"/> and
+        /// <paramref name="writeResult"/> were resolved. This method takes it over, also when it throws: it is disposed
+        /// when the work has finished and the response has been written, whichever comes last
+        /// </param>
+        /// <param name="waitTime">
+        /// The wait time of the request, in seconds; more than 0
+        /// </param>
+        /// <param name="postRequestData">
+        /// The <see cref="PostRequestData"/> of the request
+        /// </param>
+        /// <param name="requestToken">
+        /// The request token used for log correlation
+        /// </param>
+        /// <param name="cometTask">
+        /// The <see cref="CometTask"/> that is linked to the POST request
+        /// </param>
+        /// <param name="processPost">
+        /// Processes the POST with the services of the <paramref name="postLifetimeScope"/>. It is given a function that
+        /// tells whether the request is still waiting for the <see cref="PostResult"/>: when it is not, the result is
+        /// not written to a response and work that only serves the response can be skipped
+        /// </param>
+        /// <param name="writeResult">
+        /// Writes a <see cref="PostResult"/> to the <paramref name="httpResponse"/>
+        /// </param>
+        /// <param name="httpResponse">
+        /// The <see cref="HttpResponse"/> of the request
+        /// </param>
+        /// <returns>
+        /// an awaitable <see cref="Task"/>
+        /// </returns>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// When <paramref name="waitTime"/> is not more than 0. The work is not started and the scope is disposed
+        /// </exception>
+        protected async Task ProcessPostWithWaitTimeAsync(PostLifetimeScope postLifetimeScope, int waitTime, PostRequestData postRequestData, string requestToken, CometTask cometTask, Func<Func<bool>, Task<PostResult>> processPost, Func<PostResult, Task> writeResult, HttpResponse httpResponse)
+        {
+            postLifetimeScope.HandOver();
+
+            if (waitTime <= 0)
+            {
+                // the work is never started, so nobody else would dispose the scope
+                await postLifetimeScope.LifetimeScope.DisposeAsync();
+                throw new ArgumentOutOfRangeException(nameof(waitTime), waitTime, "The wait time must be more than 0 seconds");
+            }
+
+            // the work and the writing of the response both use the services of the scope: the last one to release it
+            // disposes it. Both are registered before the work starts, so that the work cannot release it too early
+            postLifetimeScope.AddUser(WorkOfThePost);
+            postLifetimeScope.AddUser(WritingOfTheResponse);
+
+            PostResult result = null;
+
+            // 1 while the request waits for the result of the work, 0 once the work continues in the background
+            var responseIsAwaited = 1;
+
+            async Task WorkAsync()
+            {
+                try
+                {
+                    result = await processPost(() => Volatile.Read(ref responseIsAwaited) == 1);
+                }
+                catch (Exception ex)
+                {
+                    // nobody may be waiting for the work any more: a failure is reported through the CometTask only
+                    this.logger.LogError(ex, "{Request}:{RequestToken} - The work of the POST failed", postRequestData.MethodPathName.Sanitize(), requestToken);
+
+                    result = this.FailPost(cometTask, HttpStatusCode.InternalServerError, ex.Message);
+                }
+                finally
+                {
+                    try
+                    {
+                        await postLifetimeScope.ReleaseAsync(WorkOfThePost);
+                    }
+                    catch (Exception ex)
+                    {
+                        // nobody may be waiting for the work any more, so nobody would observe this exception
+                        this.logger.LogError(ex, "{Request}:{RequestToken} - The lifetime scope of the POST could not be disposed", postRequestData.MethodPathName.Sanitize(), requestToken);
+                    }
+                }
+            }
+
+            try
+            {
+                var completedWithinWaitTime = await WaitForCompletionAsync(WorkAsync, TimeSpan.FromSeconds(waitTime));
+
+                if (completedWithinWaitTime)
+                {
+                    if (this.logger.IsEnabled(LogLevel.Information))
+                    {
+                        this.logger.LogInformation("The task {Id} for actor {Actor} completed within the requested wait time {WaitTime}", cometTask.Id, cometTask.Actor, waitTime);
+                    }
+
+                    await writeResult(result);
+                }
+                else
+                {
+                    Volatile.Write(ref responseIsAwaited, 0);
+
+                    if (this.logger.IsEnabled(LogLevel.Information))
+                    {
+                        this.logger.LogInformation("The task {Id} for actor {Actor} did not complete within the requested wait time {WaitTime}; the CometTask is returned and the work continues in the background", cometTask.Id, cometTask.Actor, waitTime);
+                    }
+
+                    await httpResponse.AsJson(cometTask);
+                }
+            }
+            finally
+            {
+                await postLifetimeScope.ReleaseAsync(WritingOfTheResponse);
+            }
+        }
+
+        /// <summary>
+        /// Executes a step of a POST that comes after its commit. The POST has been applied by then, so a failure of the
+        /// step must not make the POST fail: a client that is told so would send it again. The failure is logged
+        /// </summary>
+        /// <param name="step">
+        /// The step to execute
+        /// </param>
+        /// <param name="description">
+        /// What the step does, for the log
+        /// </param>
+        /// <param name="postRequestData">
+        /// The <see cref="PostRequestData"/> of the request
+        /// </param>
+        /// <param name="requestToken">
+        /// The request token used for log correlation
+        /// </param>
+        /// <returns>
+        /// true when the step succeeded, false when it failed
+        /// </returns>
+        protected async Task<bool> TryAfterCommitAsync(Func<Task> step, string description, PostRequestData postRequestData, string requestToken)
+        {
+            try
+            {
+                await step();
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                this.logger.LogError(ex, "{Request}:{RequestToken} - The POST has been committed, but {Step} failed", postRequestData.MethodPathName.Sanitize(), requestToken, description);
+
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Executes the steps of a POST that come after its commit, and makes sure that the POST is not reported as
+        /// failed when one of them throws unexpectedly: the POST has been applied, and a client that is told that it
+        /// failed would send it again. The <paramref name="cometTask"/> is then recorded as succeeded, with the error,
+        /// so that it does not stay in progress, and the result says that the POST has been committed
+        /// </summary>
+        /// <param name="completeCommittedPost">
+        /// Executes the steps after the commit and records the success of the <paramref name="cometTask"/>
+        /// </param>
+        /// <param name="cometTask">
+        /// The <see cref="CometTask"/> that is linked to the POST request
+        /// </param>
+        /// <param name="transactionRevision">
+        /// The revision as which the POST has been committed
+        /// </param>
+        /// <param name="postRequestData">
+        /// The <see cref="PostRequestData"/> of the request
+        /// </param>
+        /// <param name="requestToken">
+        /// The request token used for log correlation
+        /// </param>
+        /// <returns>
+        /// The <see cref="PostResult"/>. This method does not throw
+        /// </returns>
+        protected async Task<PostResult> CompleteCommittedPostSafelyAsync(Func<Task<PostResult>> completeCommittedPost, CometTask cometTask, int transactionRevision, PostRequestData postRequestData, string requestToken)
+        {
+            try
+            {
+                return await completeCommittedPost();
+            }
+            catch (Exception ex)
+            {
+                var error = $"The POST has been committed as revision {transactionRevision}, but a step after the commit failed: {ex.Message}";
+
+                try
+                {
+                    this.logger.LogError(ex, "{Request}:{RequestToken} - {Error}", postRequestData.MethodPathName.Sanitize(), requestToken, error);
+
+                    cometTask.Error = error;
+                    this.CometTaskService.AddOrUpdateSuccessfulTask(cometTask, transactionRevision);
+                }
+                catch (Exception taskException)
+                {
+                    // recording the outcome is what fails: there is nothing left to do but to answer the request
+                    this.logger.LogError(taskException, "{Request}:{RequestToken} - The success of the committed POST could not be recorded in its task", postRequestData.MethodPathName.Sanitize(), requestToken);
+                }
+
+                return PostResult.CommittedWithoutThings(error);
+            }
+        }
+
+        /// <summary>
+        /// Rolls back the <paramref name="transaction"/> when there is one
+        /// </summary>
+        /// <param name="transactionManager">
+        /// The <see cref="ICdp4TransactionManager"/> that provides database transaction and connection services
+        /// </param>
+        /// <param name="transaction">
+        /// The <see cref="NpgsqlTransaction"/> to roll back, or null
+        /// </param>
+        /// <returns>
+        /// an awaitable <see cref="Task"/>
+        /// </returns>
+        protected static async Task TryRollbackAsync(ICdp4TransactionManager transactionManager, NpgsqlTransaction transaction)
+        {
+            if (transaction != null)
+            {
+                await transactionManager.TryRollbackTransaction(transaction);
+            }
+        }
+
+        /// <summary>
+        /// Records the failure of a POST in its <see cref="CometTask"/> and creates the <see cref="PostResult"/> for it
+        /// </summary>
+        /// <param name="cometTask">
+        /// The <see cref="CometTask"/> that is linked to the POST request
+        /// </param>
+        /// <param name="statusCode">
+        /// The <see cref="HttpStatusCode"/> of the response
+        /// </param>
+        /// <param name="errorMessage">
+        /// The error message
+        /// </param>
+        /// <param name="errorTag">
+        /// The optional CDP error tag
+        /// </param>
+        /// <returns>
+        /// The <see cref="PostResult"/>
+        /// </returns>
+        protected PostResult FailPost(CometTask cometTask, HttpStatusCode statusCode, string errorMessage, string errorTag = null)
+        {
+            var statusText = statusCode switch
+            {
+                HttpStatusCode.BadRequest => "BAD REQUEST",
+                HttpStatusCode.Forbidden => "FORBIDDEN",
+                HttpStatusCode.Unauthorized => "UNAUTHORIZED",
+                _ => "INTERNAL SERVER ERROR"
+            };
+
+            this.CometTaskService.AddOrUpdateTask(cometTask, finishedAt: DateTime.Now, statusKind: StatusKind.FAILED, error: $"{statusText} - {errorMessage}");
+
+            return PostResult.Failure(statusCode, errorMessage, errorTag);
+        }
+
+        /// <summary>
+        /// Writes the <see cref="PostResult"/> of a POST request to its <see cref="HttpResponse"/>. A POST that has been
+        /// committed without things to respond with (<see cref="PostResult.IsCommittedWithoutThings"/>) is answered with
+        /// its succeeded <see cref="CometTask"/> when the POST has a wait time: such a client handles a
+        /// <see cref="CometTask"/> in the response and reads the changes itself, as for a POST that finished in the
+        /// background. Without a wait time it is answered with the error and the
+        /// <see cref="PostResult.CommittedErrorTag"/>
+        /// </summary>
+        /// <param name="postResult">
+        /// The <see cref="PostResult"/> to write
+        /// </param>
+        /// <param name="postRequestData">
+        /// The <see cref="PostRequestData"/> of the request
+        /// </param>
+        /// <param name="cometTask">
+        /// The <see cref="CometTask"/> that is linked to the POST request
+        /// </param>
+        /// <param name="hasWaitTime">
+        /// Whether the POST has a wait time, so that its client handles a <see cref="CometTask"/> in the response
+        /// </param>
+        /// <param name="httpResponse">
+        /// The <see cref="HttpResponse"/> to which the result is written
+        /// </param>
+        /// <param name="headerInfoProvider">
+        /// The injected <see cref="IHeaderInfoProvider"/> instance used to process HTTP headers
+        /// </param>
+        /// <param name="metaInfoProvider">
+        /// The <see cref="IMetaInfoProvider"/> used to provide metadata for any kind of <see cref="Thing"/>
+        /// </param>
+        /// <param name="jsonSerializer">
+        /// The <see cref="ICdp4JsonSerializer"/> used to serialize data to JSON
+        /// </param>
+        /// <param name="messagePackSerializer">
+        /// The <see cref="IMessagePackSerializer"/> used to serialize data to MessagePack
+        /// </param>
+        /// <param name="permissionInstanceFilterService">
+        /// The <see cref="IPermissionInstanceFilterService"/> used to filter instances from the response
+        /// </param>
+        /// <returns>
+        /// an awaitable <see cref="Task"/>
+        /// </returns>
+        protected async Task WritePostResultAsync(PostResult postResult, PostRequestData postRequestData, CometTask cometTask, bool hasWaitTime, HttpResponse httpResponse, IHeaderInfoProvider headerInfoProvider, IMetaInfoProvider metaInfoProvider, ICdp4JsonSerializer jsonSerializer, IMessagePackSerializer messagePackSerializer, IPermissionInstanceFilterService permissionInstanceFilterService)
+        {
+            if (postResult.IsCommittedWithoutThings && hasWaitTime)
+            {
+                // the task as it has been recorded: the one of this request is a copy from before the POST was processed
+                var recordedTask = this.CometTaskService.QueryTask(cometTask.Id);
+
+                if (recordedTask is { StatusKind: StatusKind.SUCCEEDED })
+                {
+                    await httpResponse.AsJson(recordedTask.Value);
+                    return;
+                }
+
+                // the success could not be recorded: a task that is not finished would make the client poll for ever
+            }
+
+            if (!postResult.IsSuccess)
+            {
+                if (postResult.ErrorTag != null)
+                {
+                    AddErrorTagHeader(httpResponse, postResult.ErrorTag);
+                }
+
+                httpResponse.StatusCode = (int)postResult.StatusCode;
+                await httpResponse.AsJson($"exception:{postResult.ErrorMessage}");
+                return;
+            }
+
+            switch (postRequestData.ContentType)
+            {
+                case ContentTypeKind.JSON:
+                    await this.WriteJsonResponseAsync(headerInfoProvider, metaInfoProvider, jsonSerializer, permissionInstanceFilterService, postResult.Things, postRequestData.Version, httpResponse);
+                    break;
+                case ContentTypeKind.MESSAGEPACK:
+                    await this.WriteMessagePackResponseAsync(headerInfoProvider, messagePackSerializer, permissionInstanceFilterService, postResult.Things, postRequestData.Version, httpResponse);
+                    break;
+            }
         }
 
         /// <summary>

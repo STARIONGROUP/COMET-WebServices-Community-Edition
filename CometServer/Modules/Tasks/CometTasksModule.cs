@@ -29,71 +29,66 @@ namespace CometServer.Modules.Tasks
     using System.Net;
     using System.Threading.Tasks;
 
-    using Carter;
     using Carter.Response;
 
     using CDP4DalCommon.Protocol.Tasks;
 
+    using CDP4ServicesMessaging.Services.BackgroundMessageProducers;
+
     using CometServer.Authorization;
+    using CometServer.Configuration;
     using CometServer.Exceptions;
     using CometServer.Health;
     using CometServer.Helpers;
+    using CometServer.Services;
     using CometServer.Tasks;
 
     using Microsoft.AspNetCore.Builder;
     using Microsoft.AspNetCore.Http;
     using Microsoft.AspNetCore.Routing;
     using Microsoft.Extensions.Logging;
+    using Microsoft.Extensions.Logging.Abstractions;
 
     /// <summary>
     /// The purpose of the <see cref="CometTasksModule"/> is to expose an EndPoint where users can request the status of
     /// long running tasks, called <see cref="CometTask"/>s
     /// </summary>
-    public class CometTasksModule : CarterModule
+    public class CometTasksModule : ApiBase
     {
         /// <summary>
-        /// The (injected) <see cref="ILogger{HealthModule}"/>;
+        /// The <see cref="ILogger{CometTasksModule}"/>
         /// </summary>
         private readonly ILogger<CometTasksModule> logger;
 
         /// <summary>
-        /// The (injected) <see cref="cometHasStartedService"/> that is used to determine whether the
-        /// COMET API is ready to accept traffic
-        /// </summary>
-        private readonly ICometHasStartedService cometHasStartedService;
-
-        /// <summary>
-        /// The (injected) <see cref="ICometTaskService"/> used to register and access running <see cref="CometTask"/>s
-        /// </summary>
-        protected readonly ICometTaskService cometTaskService;
-
-        /// <summary>
-        /// Gets or sets the <see cref="IDataSource"/> that provides access to the data store
-        /// </summary>
-        protected IDataSource DataSource { get; set; }
-
-        /// <summary>
         /// Initializes a new instance of the <see cref="CometTasksModule"/>
         /// </summary>
-        /// <param name="logger">
-        /// The (injected) <see cref="ILogger{HealthModule}"/>;
+        /// <param name="appConfigService">
+        /// The (injected) <see cref="IAppConfigService"/>
         /// </param>
         /// <param name="cometHasStartedService">
         /// The (injected) <see cref="ICometHasStartedService"/> that is used to check whether CDP4-COMET is ready to start
         /// acceptng requests
         /// </param>
+        /// <param name="tokenGeneratorService">
+        /// The (injected) <see cref="ITokenGeneratorService"/> used generate HTTP request tokens
+        /// </param>
+        /// <param name="loggerFactory">
+        /// The (injected) <see cref="ILoggerFactory"/> used to create typed loggers
+        /// </param>
+        /// <param name="thingsMessageProducer">
+        /// The (injected) <see cref="IBackgroundThingsMessageProducer"/> used to schedule things messages to be sent
+        /// </param>
         /// <param name="cometTaskService">
         /// The (injected) <see cref="ICometTaskService"/> used to query tasks
         /// </param>
         /// <param name="dataSource">
-        ///The (injected) <see cref="IDataSource"/> 
+        ///The (injected) <see cref="IDataSource"/>
         /// </param>
-        public CometTasksModule(ILogger<CometTasksModule> logger, ICometHasStartedService cometHasStartedService, ICometTaskService cometTaskService, IDataSource dataSource)
+        public CometTasksModule(IAppConfigService appConfigService, ICometHasStartedService cometHasStartedService, ITokenGeneratorService tokenGeneratorService, ILoggerFactory loggerFactory, IBackgroundThingsMessageProducer thingsMessageProducer, ICometTaskService cometTaskService, IDataSource dataSource)
+            : base(appConfigService, cometHasStartedService, tokenGeneratorService, loggerFactory, thingsMessageProducer, cometTaskService, dataSource, null)
         {
-            this.logger = logger;
-            this.cometHasStartedService = cometHasStartedService;
-            this.cometTaskService = cometTaskService;
-            this.DataSource = dataSource;
+            this.logger = loggerFactory == null ? NullLogger<CometTasksModule>.Instance : loggerFactory.CreateLogger<CometTasksModule>();
         }
 
         /// <summary>
@@ -106,32 +101,36 @@ namespace CometServer.Modules.Tasks
         {
             app.MapGet("/tasks",
                     async (HttpRequest req, HttpResponse res, ICredentialsService credentialsService)
-                        => await this.QueryTasks(req, res, credentialsService));
+                        => await this.QueryTasks(req, res, credentialsService)).RequireAuthorization(ApiBase.AuthenticationSchemes);
 
             app.MapGet("/tasks/{taskId:guid}",
                 async (HttpRequest req, HttpResponse res, ICredentialsService credentialsService, Guid taskId)
-                    => await this.QueryTask(req, res, credentialsService, taskId));
+                    => await this.QueryTask(req, res, credentialsService, taskId)).RequireAuthorization(ApiBase.AuthenticationSchemes);
 
             app.MapPost("/tasks/{taskId:guid}",
                 async (HttpRequest req, HttpResponse res, ICredentialsService credentialsService, Guid taskId)
-                    => await this.CancelTask(req, res, credentialsService, taskId));
+                    => await this.CancelTask(req, res, credentialsService, taskId)).RequireAuthorization(ApiBase.AuthenticationSchemes);
         }
 
+        /// <summary>
+        /// Queries the <see cref="CometTask"/>s of the authenticated user
+        /// </summary>
         /// <param name="req">
-        /// The incoming <see cref="HttpRequest"/> 
+        /// The incoming <see cref="HttpRequest"/>
         /// </param>
         /// <param name="res">
-        /// The outgoing <see cref="HttpResponse"/> 
+        /// The outgoing <see cref="HttpResponse"/>
         /// </param>
         /// <param name="credentialsService">
         /// The service for handling <see cref="Credentials"/>.
         /// </param>
+        /// <returns>
+        /// an awaitable <see cref="Task"/>
+        /// </returns>
         public async Task QueryTasks(HttpRequest req, HttpResponse res, ICredentialsService credentialsService)
         {
-            if (!await this.IsServerReady(res))
+            if (!await this.IsServerReadyAsync(res))
             {
-                res.StatusCode = (int)HttpStatusCode.ServiceUnavailable;
-                await res.AsJson("Server is not ready");
                 return;
             }
 
@@ -144,14 +143,16 @@ namespace CometServer.Modules.Tasks
 
             try
             {
-                await this.Authorize(credentialsService, req.HttpContext.User.Identity.Name);
+                // the same authorization as the POST that created the task, so that the person is resolved in the same
+                // way for every authentication scheme: for an external JWT that is from its identifier claim
+                await this.AuthorizeAsync(credentialsService, req);
 
                 if (this.logger.IsEnabled(LogLevel.Information))
                 {
                     this.logger.LogInformation("retrieving CometTasks for user: {PersonId}", credentialsService.Credentials.Person.Iid);
                 }
 
-                var cometTasks = this.cometTaskService.QueryTasks(credentialsService.Credentials.Person.Iid);
+                var cometTasks = this.CometTaskService.QueryTasks(credentialsService.Credentials.Person.Iid);
 
                 await res.AsJson(cometTasks);
             }
@@ -164,11 +165,14 @@ namespace CometServer.Modules.Tasks
             }
         }
 
+        /// <summary>
+        /// Queries a <see cref="CometTask"/> of the authenticated user
+        /// </summary>
         /// <param name="req">
-        /// The incoming <see cref="HttpRequest"/> 
+        /// The incoming <see cref="HttpRequest"/>
         /// </param>
         /// <param name="res">
-        /// The outgoing <see cref="HttpResponse"/> 
+        /// The outgoing <see cref="HttpResponse"/>
         /// </param>
         /// <param name="credentialsService">
         /// The service for handling <see cref="Credentials"/>.
@@ -176,12 +180,13 @@ namespace CometServer.Modules.Tasks
         /// <param name="taskId">
         /// The unique identifier of the requested <see cref="CometTask"/>
         /// </param>
+        /// <returns>
+        /// an awaitable <see cref="Task"/>
+        /// </returns>
         public async Task QueryTask(HttpRequest req, HttpResponse res, ICredentialsService credentialsService, Guid taskId)
         {
-            if (!await this.IsServerReady(res))
+            if (!await this.IsServerReadyAsync(res))
             {
-                res.StatusCode = (int)HttpStatusCode.ServiceUnavailable;
-                await res.AsJson("Server is not ready");
                 return;
             }
 
@@ -194,14 +199,15 @@ namespace CometServer.Modules.Tasks
 
             try
             {
-                await this.Authorize(credentialsService, req.HttpContext.User.Identity.Name);
+                // the same authorization as the POST that created the task, see QueryTasks
+                await this.AuthorizeAsync(credentialsService, req);
 
                 if (this.logger.IsEnabled(LogLevel.Information))
                 {
                     this.logger.LogInformation("retrieving CometTask {TaskID} for user: {PersonId}", taskId, credentialsService.Credentials.Person.Iid);
                 }
 
-                var cometTask = this.cometTaskService.QueryTask(taskId);
+                var cometTask = this.CometTaskService.QueryTask(taskId);
 
                 if (cometTask != null && cometTask.Value.Actor == credentialsService.Credentials.Person.Iid)
                 {
@@ -224,10 +230,10 @@ namespace CometServer.Modules.Tasks
         /// Cancels the <see cref="CometTask"/>
         /// </summary>
         /// <param name="req">
-        /// The incoming <see cref="HttpRequest"/> 
+        /// The incoming <see cref="HttpRequest"/>
         /// </param>
         /// <param name="res">
-        /// The outgoing <see cref="HttpResponse"/> 
+        /// The outgoing <see cref="HttpResponse"/>
         /// </param>
         /// <param name="credentialsService">
         /// The service for handling <see cref="Credentials"/>.
@@ -235,12 +241,13 @@ namespace CometServer.Modules.Tasks
         /// <param name="taskId">
         /// The unique identifier of the requested <see cref="CometTask"/>
         /// </param>
+        /// <returns>
+        /// an awaitable <see cref="Task"/>
+        /// </returns>
         public async Task CancelTask(HttpRequest req, HttpResponse res, ICredentialsService credentialsService, Guid taskId)
         {
-            if (!await this.IsServerReady(res))
+            if (!await this.IsServerReadyAsync(res))
             {
-                res.StatusCode = (int)HttpStatusCode.ServiceUnavailable;
-                await res.AsJson("Server is not ready");
                 return;
             }
 
@@ -252,57 +259,6 @@ namespace CometServer.Modules.Tasks
             }
 
             res.StatusCode = (int)HttpStatusCode.NotImplemented;
-        }
-
-        /// <summary>
-        /// Checks if the server is ready to accept requests.
-        /// </summary>
-        /// <param name="response">The HTTP response object.</param>
-        /// <returns>True if the server is ready; otherwise, false.</returns>
-        private async Task<bool> IsServerReady(HttpResponse response)
-        {
-            if (this.cometHasStartedService.GetHasStartedAndIsReady().IsHealthy)
-            {
-                return true;
-            }
-
-            response.ContentType = "application/json";
-            response.StatusCode = (int)HttpStatusCode.ServiceUnavailable;
-            await response.AsJson("not yet started and ready to accept requests");
-            return false;
-        }
-
-        /// <summary>
-        /// Authorizes the user on the bases of the <paramref name="username"/> and calls the
-        /// <see cref="ICredentialsService.ResolveCredentials"/> to resolve and set the
-        /// <see cref="ICredentialsService.Credentials"/> to be used in the following pipeline
-        /// </summary>
-        /// <param name="credentialsService">
-        /// The <see cref="ICredentialsService"/> used to provide authorization and <see cref="Credentials"/>
-        /// services while handling a request
-        /// </param>
-        /// <param name="username">
-        /// The username used to authorize
-        /// </param>
-        /// <returns>
-        /// an awaitable <see cref="Task"/>
-        /// </returns>
-        protected async Task Authorize(ICredentialsService credentialsService, string username)
-        {
-            try
-            {
-                await using var connection = await this.DataSource.OpenNewConnectionAsync();
-
-                await using var transaction = await connection.BeginTransactionAsync();
-
-                await credentialsService.ResolveCredentialsAsync(transaction, username);
-            }
-            catch (Exception ex)
-            {
-                this.logger.LogWarning(ex,"Authorization failed for {Username}", username);
-
-                throw;
-            }
         }
     }
 }
