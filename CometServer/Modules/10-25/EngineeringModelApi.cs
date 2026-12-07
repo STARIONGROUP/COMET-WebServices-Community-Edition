@@ -69,6 +69,7 @@ namespace CometServer.Modules
     using Microsoft.AspNetCore.Http.Extensions;
     using Microsoft.AspNetCore.Routing;
     using Microsoft.AspNetCore.WebUtilities;
+    using Microsoft.Net.Http.Headers;
     using Microsoft.Extensions.Logging;
     using Microsoft.Extensions.Logging.Abstractions;
 
@@ -1249,21 +1250,31 @@ namespace CometServer.Modules
         }
 
         /// <summary>
-        /// Extracts the JSON part from the multi-part message
+        /// Extracts the JSON part from the multi-part message. The parts are read one after the other, so the JSON part
+        /// does not have to be the first one
         /// </summary>
+        /// <param name="stream">
+        /// The <see cref="MemoryStream"/> that contains the multi-part messsage
+        /// </param>
+        /// <param name="boundary">
+        /// The multipart boundary string.
+        /// </param>
         /// <returns>
-        /// A <see cref="MemoryStream"/> that contains the posted JSON
+        /// A <see cref="Stream"/> that contains the posted JSON
         /// </returns>
+        /// <exception cref="BadRequestException">
+        /// Thrown when the multi-part message has no JSON part
+        /// </exception>
         private async Task<Stream> ExtractJsonBodyStreamFromMultiPartMessageAsync(MemoryStream stream, string boundary)
         {
             stream.Seek(0, SeekOrigin.Begin);
             var multipartReader = new MultipartReader(boundary, stream);
-            
+
             var section = await multipartReader.ReadNextSectionAsync();
 
             while (section != null)
             {
-                if (section.ContentType == "application/json")
+                if (IsJsonContentType(section.ContentType))
                 {
                     var bodyStream = section.Body;
 
@@ -1281,9 +1292,27 @@ namespace CometServer.Modules
 
                     return bodyStream;
                 }
+
+                section = await multipartReader.ReadNextSectionAsync();
             }
 
-            throw new InvalidOperationException("A multipart request must contain a JSON part");
+            throw new BadRequestException("A multipart request must contain a JSON part");
+        }
+
+        /// <summary>
+        /// Tells whether the content type of a part of a multi-part message is JSON. Only the media type is compared, so
+        /// that a content type with parameters, such as <c>application/json; charset=utf-8</c>, is JSON as well
+        /// </summary>
+        /// <param name="contentType">
+        /// The value of the Content-Type header of the part, which is null when the part has none
+        /// </param>
+        /// <returns>
+        /// true when the media type is <c>application/json</c>, false otherwise
+        /// </returns>
+        private static bool IsJsonContentType(string contentType)
+        {
+            return MediaTypeHeaderValue.TryParse(contentType, out var mediaTypeHeaderValue)
+                   && mediaTypeHeaderValue.MediaType.Equals(HttpConstants.MimeTypeJson, StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>
