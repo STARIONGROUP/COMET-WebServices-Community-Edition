@@ -65,6 +65,7 @@ namespace CometServer.Modules
     using CometServer.Tasks;
 
     using Microsoft.AspNetCore.Http;
+    using Microsoft.AspNetCore.Routing;
     using Microsoft.Extensions.Logging;
     using Microsoft.Extensions.Logging.Abstractions;
 
@@ -77,7 +78,7 @@ namespace CometServer.Modules
     /// <summary>
     /// This is an API abstract base class which holds utility functionalities
     /// </summary>
-    public abstract class ApiBase : CarterModule
+    public abstract class ApiBase : ICarterModule
     {
         /// <summary>
         /// The site directory data.
@@ -204,6 +205,14 @@ namespace CometServer.Modules
         /// Gets or sets the <see cref="IAppConfigService"/>
         /// </summary>
         public IAppConfigService AppConfigService { get; set; }
+
+        /// <summary>
+        /// Adds the routes of the module to the <see cref="IEndpointRouteBuilder"/>
+        /// </summary>
+        /// <param name="app">
+        /// The <see cref="IEndpointRouteBuilder"/> to which the routes are added
+        /// </param>
+        public abstract void AddRoutes(IEndpointRouteBuilder app);
 
         /// <summary>
         /// Authorizes a <paramref name="request"/> and calls the

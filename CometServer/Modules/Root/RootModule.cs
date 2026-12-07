@@ -34,9 +34,9 @@ namespace CometServer.Modules
     using Microsoft.AspNetCore.Routing;
 
     /// <summary>
-    /// The <see cref="CarterModule"/> responsipble for handling HTTP requets for the root /
+    /// The <see cref="ICarterModule"/> responsipble for handling HTTP requets for the root /
     /// </summary>
-    public class RootModule : CarterModule
+    public class RootModule : ICarterModule
     {
         /// <summary>
         /// Add the routes to the <see cref="IEndpointRouteBuilder"/>
@@ -44,7 +44,7 @@ namespace CometServer.Modules
         /// <param name="app">
         /// The <see cref="IEndpointRouteBuilder"/> to which the routes are added
         /// </param>
-        public override void AddRoutes(IEndpointRouteBuilder app)
+        public void AddRoutes(IEndpointRouteBuilder app)
         {
             app.MapGet("/", async (HttpRequest req, HttpResponse res, IResourceLoader resourceLoader) =>
             {
