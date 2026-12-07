@@ -49,7 +49,7 @@ namespace CometServer.Modules.Health
     /// <summary>
     /// The purpose of the <see cref="HealthModule"/> is to expose a Readiness and Liveness endpoint
     /// </summary>
-    public class HealthModule : CarterModule
+    public class HealthModule : ICarterModule
     {
         /// <summary>
         /// The (injected) <see cref="IAppConfigService"/>
@@ -101,7 +101,7 @@ namespace CometServer.Modules.Health
         /// <param name="app">
         /// The <see cref="IEndpointRouteBuilder"/> to which the routes are added
         /// </param>
-        public override void AddRoutes(IEndpointRouteBuilder app)
+        public void AddRoutes(IEndpointRouteBuilder app)
         {
             // map the startup endpoint to support Startup probes
             app.MapGet("/health/startup",

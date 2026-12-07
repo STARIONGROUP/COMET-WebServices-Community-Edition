@@ -44,7 +44,7 @@ namespace CometServer.Modules
     /// <summary>
     /// The authentication module handler. Handles routes to do with authentication settings.
     /// </summary>
-    public class AuthenticationModule : CarterModule
+    public class AuthenticationModule : ICarterModule
     {
         /// <summary>
         /// Add the routes to the <see cref="IEndpointRouteBuilder"/>
@@ -52,7 +52,7 @@ namespace CometServer.Modules
         /// <param name="app">
         /// The <see cref="IEndpointRouteBuilder"/> to which the routes are added
         /// </param>
-        public override void AddRoutes(IEndpointRouteBuilder app)
+        public void AddRoutes(IEndpointRouteBuilder app)
         {
             app.MapPost("/login", async (LoginUser loginUser, HttpResponse res, IAuthenticationPersonAuthenticator authenticationPersonAuthenticator, IJwtTokenService jwtTokenService
             , IAppConfigService appConfigService) => 
