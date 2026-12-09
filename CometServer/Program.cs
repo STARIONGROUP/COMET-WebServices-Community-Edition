@@ -72,9 +72,10 @@ namespace CometServer
                 })
                 .UseSerilog((hostingContext, loggerConfiguration) =>
                 {
+                    // the sinks, the console included, come from the Serilog section of the configuration only:
+                    // adding one here as well writes every log line twice
                     loggerConfiguration
-                        .ReadFrom.Configuration(hostingContext.Configuration) // Read configuration from appsettings.json
-                        .WriteTo.Console(); // Add the console sink for logging to the console
+                        .ReadFrom.Configuration(hostingContext.Configuration);
                 });
             
             var host = builder.Build();
