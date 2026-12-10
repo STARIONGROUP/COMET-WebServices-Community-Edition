@@ -17,12 +17,12 @@
   </ItemGroup>
 
   <ItemGroup Label=".NET">
-    <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.15" />
-    <PackageVersion Include="Microsoft.AspNetCore.Authentication.Negotiate" Version="10.0.15" />
-    <PackageVersion Include="Microsoft.Extensions.Caching.Memory" Version="10.0.15" />
-    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.15" />
-    <PackageVersion Include="System.Configuration.ConfigurationManager" Version="10.0.15" />
-    <PackageVersion Include="System.Resources.Extensions" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.AspNetCore.Authentication.Negotiate" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.Caching.Memory" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.16" />
+    <PackageVersion Include="System.Configuration.ConfigurationManager" Version="10.0.16" />
+    <PackageVersion Include="System.Resources.Extensions" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup Label="Hangfire">
@@ -60,7 +60,7 @@
   <ItemGroup Label="Tests">
     <PackageVersion Include="coverlet.collector" Version="10.1.1" />
     <PackageVersion Include="coverlet.msbuild" Version="10.1.1" />
-    <PackageVersion Include="Microsoft.AspNetCore.TestHost" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.AspNetCore.TestHost" Version="10.0.16" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
     <PackageVersion Include="Moq" Version="4.21.0" />
     <PackageVersion Include="NUnit" Version="5.0.0" />
