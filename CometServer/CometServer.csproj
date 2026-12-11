@@ -35,6 +35,7 @@
     <PackageReference Include="MailKit" />
   </ItemGroup>
   <ItemGroup Label="Transitive Dependency overrides">
+      <PackageReference Include="Microsoft.Bcl.Cryptography" />
       <PackageReference Include="Newtonsoft.Json" />
   </ItemGroup>
   <ItemGroup>
