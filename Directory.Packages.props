@@ -1,21 +1,17 @@
 <Project>
-
   <!--
     Central package management: every NuGet package version used in the solution is declared once here.
     A .csproj references a package with <PackageReference Include="..." /> and no Version.
     https://learn.microsoft.com/nuget/consume-packages/central-package-management
   -->
-
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
-
   <ItemGroup Label="COMET SDK">
-    <PackageVersion Include="CDP4JsonSerializer-CE" Version="30.3.0" />
-    <PackageVersion Include="CDP4MessagePackSerializer-CE" Version="30.3.0" />
-    <PackageVersion Include="CDP4ServicesMessaging-CE" Version="30.3.0" />
+    <PackageVersion Include="CDP4JsonSerializer-CE" Version="30.3.1" />
+    <PackageVersion Include="CDP4MessagePackSerializer-CE" Version="30.3.1" />
+    <PackageVersion Include="CDP4ServicesMessaging-CE" Version="30.3.1" />
   </ItemGroup>
-
   <ItemGroup Label=".NET">
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.16" />
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.Negotiate" Version="10.0.16" />
@@ -24,14 +20,12 @@
     <PackageVersion Include="System.Configuration.ConfigurationManager" Version="10.0.16" />
     <PackageVersion Include="System.Resources.Extensions" Version="10.0.16" />
   </ItemGroup>
-
   <ItemGroup Label="Hangfire">
     <PackageVersion Include="Hangfire.AspNetCore" Version="1.8.25" />
     <PackageVersion Include="Hangfire.Core" Version="1.8.25" />
     <PackageVersion Include="HangFire.Autofac" Version="2.7.0" />
     <PackageVersion Include="Hangfire.MemoryStorage" Version="1.8.1.2" />
   </ItemGroup>
-
   <ItemGroup Label="Serilog">
     <PackageVersion Include="Serilog.AspNetCore" Version="10.0.0" />
     <PackageVersion Include="Serilog.Enrichers.Environment" Version="3.0.1" />
@@ -40,23 +34,20 @@
     <PackageVersion Include="Serilog.Sinks.Async" Version="2.2.0" />
     <PackageVersion Include="Serilog.Sinks.Grafana.Loki" Version="9.0.2" />
   </ItemGroup>
-
   <ItemGroup Label="Third party">
     <PackageVersion Include="Autofac.Extensions.DependencyInjection" Version="11.0.3" />
     <PackageVersion Include="Carter" Version="10.0.0" />
     <PackageVersion Include="FluentResults" Version="4.0.0" />
     <PackageVersion Include="FluentValidation" Version="12.2.0" />
-    <PackageVersion Include="MailKit" Version="5.0.0" />
+    <PackageVersion Include="MailKit" Version="5.1.0" />
     <PackageVersion Include="Npgsql" Version="10.0.4" />
     <PackageVersion Include="prometheus-net.AspNetCore" Version="8.2.1" />
     <PackageVersion Include="SharpZipLib" Version="1.4.2" />
   </ItemGroup>
-
   <ItemGroup Label="Transitive dependency overrides (vulnerable versions)">
     <PackageVersion Include="Newtonsoft.Json" Version="13.0.4" />
     <PackageVersion Include="System.Private.Uri" Version="4.3.2" />
   </ItemGroup>
-
   <ItemGroup Label="Tests">
     <PackageVersion Include="coverlet.collector" Version="10.1.1" />
     <PackageVersion Include="coverlet.msbuild" Version="10.1.1" />
@@ -67,5 +58,4 @@
     <PackageVersion Include="NUnit.Console" Version="3.22.0" />
     <PackageVersion Include="NUnit3TestAdapter" Version="6.4.0" />
   </ItemGroup>
-
 </Project>
