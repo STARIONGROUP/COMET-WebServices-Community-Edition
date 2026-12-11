@@ -31,6 +31,7 @@ namespace CometServer.Health
     using System.Threading;
     using System.Threading.Tasks;
 
+    using CometServer.Authentication;
     using CometServer.Configuration;
     using CometServer.Services.DataStore;
 
@@ -65,6 +66,12 @@ namespace CometServer.Health
         /// is available within the configured waiting time
         /// </summary>
         public IDataStoreConnectionChecker DataStoreConnectionChecker { get; set; }
+
+        /// <summary>
+        /// The (injected) <see cref="ICometAuthenticationPluginInjector"/> that loads the authentication plugins, checked at
+        /// startup so that a server nobody can log in to does not start
+        /// </summary>
+        public ICometAuthenticationPluginInjector AuthenticationPluginInjector { get; set; }
 
         /// <summary>
         /// The (injected) <see cref="IMigrationEngine"/> used to perform any migrations at startup
@@ -123,6 +130,23 @@ namespace CometServer.Health
                     }
 
                     this.Logger.LogCritical("The CDP4-COMET REST API has terminated - The TLS settings for the data-store connection are invalid");
+                    this.StopAfterStartupFailure();
+                    return;
+                }
+
+                var authenticationProblems = this.AuthenticationPluginInjector.DescribeProblems(this.AppConfigService.AppConfig.AuthenticationConfig).ToList();
+
+                if (authenticationProblems.Count > 0)
+                {
+                    foreach (var authenticationProblem in authenticationProblems)
+                    {
+                        if (this.Logger.IsEnabled(LogLevel.Critical))
+                        {
+                            this.Logger.LogCritical("Invalid authentication plugin setup: {AuthenticationProblem}", authenticationProblem);
+                        }
+                    }
+
+                    this.Logger.LogCritical("The CDP4-COMET REST API has terminated - The authentication plugins are not set up correctly");
                     this.StopAfterStartupFailure();
                     return;
                 }

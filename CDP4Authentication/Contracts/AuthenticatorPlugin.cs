@@ -125,9 +125,18 @@ namespace CDP4Authentication.Contracts
         /// </returns>
         protected virtual AuthenticatorConfig<TProperties> DeserializeConfigFile(string json, string configLocation)
         {
-            var appConfig = JsonSerializer.Deserialize<AuthenticatorConfig<TProperties>>(json, this.JsonSerializerOptions);
+            AuthenticatorConfig<TProperties> appConfig;
 
-            if (appConfig == null)
+            try
+            {
+                appConfig = JsonSerializer.Deserialize<AuthenticatorConfig<TProperties>>(json, this.JsonSerializerOptions);
+            }
+            catch (JsonException ex)
+            {
+                throw new JsonException($"Configuration file {configLocation} is not valid JSON: {ex.Message}", ex);
+            }
+
+            if (appConfig?.AuthenticatorConnectorProperties == null)
             {
                 throw new JsonException($"Configuration file {configLocation} holds invalid settings.");
             }

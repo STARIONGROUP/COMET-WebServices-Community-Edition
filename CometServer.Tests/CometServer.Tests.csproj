@@ -11,6 +11,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\CometServer\CometServer.csproj" />
+    <!-- the real plugin, copied into temporary plugin folders by the AuthenticationPluginInjector tests -->
+    <ProjectReference Include="..\CDP4DatabaseAuthentication\CDP4DatabaseAuthentication.csproj" />
   </ItemGroup>
   
   <ItemGroup>

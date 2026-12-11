@@ -29,6 +29,7 @@ namespace CometServer.Tests.Health
     using System.Threading;
     using System.Threading.Tasks;
 
+    using CometServer.Authentication;
     using CometServer.Configuration;
     using CometServer.Health;
     using CometServer.Services.DataStore;
@@ -58,6 +59,8 @@ namespace CometServer.Tests.Health
 
         private Mock<ICometHasStartedService> cometHasStartedService;
 
+        private Mock<ICometAuthenticationPluginInjector> authenticationPluginInjector;
+
         private TestCometStartUpService testCometStartUpService;
 
         [SetUp]
@@ -73,6 +76,8 @@ namespace CometServer.Tests.Health
             this.dataStoreConnectionChecker = new Mock<IDataStoreConnectionChecker>();
             this.migrateEngine = new Mock<IMigrationEngine>();
             this.cometHasStartedService = new Mock<ICometHasStartedService>();
+            this.authenticationPluginInjector = new Mock<ICometAuthenticationPluginInjector>();
+            this.authenticationPluginInjector.Setup(x => x.DescribeProblems(It.IsAny<AuthenticationConfig>())).Returns([]);
 
             this.testCometStartUpService = new TestCometStartUpService(this.applicationLifetime.Object)
             {
@@ -80,7 +85,8 @@ namespace CometServer.Tests.Health
                 Logger = this.logger.Object,
                 DataStoreConnectionChecker = this.dataStoreConnectionChecker.Object,
                 MigrationEngine = this.migrateEngine.Object,
-                CometHasStartedService = this.cometHasStartedService.Object
+                CometHasStartedService = this.cometHasStartedService.Object,
+                AuthenticationPluginInjector = this.authenticationPluginInjector.Object
             };
         }
 
@@ -122,6 +128,25 @@ namespace CometServer.Tests.Health
             this.applicationLifetime.Verify(x => x.StopApplication(), Times.Once);
             this.dataStoreConnectionChecker.Verify(x => x.CheckConnectionAsync(It.IsAny<CancellationToken>()), Times.Never);
             this.cometHasStartedService.Verify(x => x.SetHasStartedAndIsReady(true), Times.Never);
+        }
+
+        [Test]
+        public async Task Verify_that_if_the_authentication_plugins_are_not_set_up_correctly_app_stops_before_connecting()
+        {
+            var cts = new CancellationTokenSource();
+
+            this.authenticationPluginInjector.Setup(x => x.DescribeProblems(this.appConfigService.Object.AppConfig.AuthenticationConfig))
+                .Returns(["first problem", "second problem"]);
+
+            await this.testCometStartUpService.ExecuteAsync(cts.Token);
+
+            this.applicationLifetime.Verify(x => x.StopApplication(), Times.Once);
+            Assert.That(this.testCometStartUpService.StartupFailedExitCodeSetCount, Is.EqualTo(1));
+            this.dataStoreConnectionChecker.Verify(x => x.CheckConnectionAsync(It.IsAny<CancellationToken>()), Times.Never);
+            this.cometHasStartedService.Verify(x => x.SetHasStartedAndIsReady(true), Times.Never);
+            this.VerifyLogged(LogLevel.Critical, "Invalid authentication plugin setup: first problem", Times.Once());
+            this.VerifyLogged(LogLevel.Critical, "Invalid authentication plugin setup: second problem", Times.Once());
+            this.VerifyLogged(LogLevel.Critical, "The authentication plugins are not set up correctly", Times.Once());
         }
 
         [Test]

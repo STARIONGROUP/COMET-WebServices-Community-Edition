@@ -357,7 +357,9 @@ namespace CometServer
 
                 if (!pluginInjector.Connectors.Any(x => x.Name == "CDP4ExternalJwtAuthentication" && x.Properties.IsEnabled))
                 {
-                    throw new ConfigurationErrorsException("External JWT Authentication plugin is not present, please contact administrator to include Enterprise Edition plugins.");
+                    var loadErrors = pluginInjector.LoadErrors.Count == 0 ? string.Empty : $" {string.Join(" ", pluginInjector.LoadErrors)}";
+
+                    throw new ConfigurationErrorsException($"External JWT Authentication plugin is not present, please contact administrator to include Enterprise Edition plugins.{loadErrors}");
                 }
             }
             else
@@ -406,7 +408,7 @@ namespace CometServer
             builder.RegisterType<CometStartUpService>().As<IHostedService>().PropertiesAutowired(PropertyWiringOptions.AllowCircularDependencies).SingleInstance();
             builder.RegisterType<CometHasStartedService>().As<ICometHasStartedService>().SingleInstance();
             builder.RegisterType<AppConfigService>().As<IAppConfigService>().SingleInstance();
-            builder.RegisterType<AuthenticationPluginInjector>().As<IAuthenticationPluginInjector>().SingleInstance();
+            builder.RegisterType<AuthenticationPluginInjector>().As<IAuthenticationPluginInjector>().As<ICometAuthenticationPluginInjector>().SingleInstance();
             builder.RegisterType<ResourceLoader>().As<IResourceLoader>().SingleInstance();
             builder.RegisterType<TokenGeneratorService>().As<ITokenGeneratorService>().SingleInstance();
             builder.RegisterType<CometTaskService>().As<ICometTaskService>().SingleInstance();
