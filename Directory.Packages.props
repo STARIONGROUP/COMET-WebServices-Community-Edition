@@ -8,9 +8,9 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
   <ItemGroup Label="COMET SDK">
-    <PackageVersion Include="CDP4JsonSerializer-CE" Version="30.3.1" />
-    <PackageVersion Include="CDP4MessagePackSerializer-CE" Version="30.3.1" />
-    <PackageVersion Include="CDP4ServicesMessaging-CE" Version="30.3.1" />
+    <PackageVersion Include="CDP4JsonSerializer-CE" Version="30.3.2" />
+    <PackageVersion Include="CDP4MessagePackSerializer-CE" Version="30.3.2" />
+    <PackageVersion Include="CDP4ServicesMessaging-CE" Version="30.3.2" />
   </ItemGroup>
   <ItemGroup Label=".NET">
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.16" />
