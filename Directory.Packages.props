@@ -39,7 +39,7 @@
     <PackageVersion Include="Carter" Version="10.0.0" />
     <PackageVersion Include="FluentResults" Version="4.0.0" />
     <PackageVersion Include="FluentValidation" Version="12.2.0" />
-    <PackageVersion Include="MailKit" Version="5.1.0" />
+    <PackageVersion Include="MailKit" Version="5.2.0" />
     <PackageVersion Include="Npgsql" Version="10.0.4" />
     <PackageVersion Include="prometheus-net.AspNetCore" Version="8.2.1" />
     <PackageVersion Include="SharpZipLib" Version="1.4.2" />
